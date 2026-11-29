@@ -8,7 +8,7 @@ installé `graphifyy` ni son environnement.
 - **Branche :** `personnel`
 - **Version de base :** `0.9.123` (tag `v0.9.123`)
 - **Commit de base :** `5d962d2d`
-- **Version installée :** `0.9.65` (le binaire reste indépendant du fork)
+- **Version installée :** `0.9.123` (édition editable du fork, extra `sql`)
 
 ## Patches personnels
 
@@ -44,19 +44,26 @@ git merge --no-ff "$(git describe --tags --abbrev=0 upstream/main)"
 Résoudre un conflit en gardant les deux intentions, puis relancer les tests
 Lean/SQL et un smoke test `graphify extract --code-only`.
 
-## Utiliser le binaire installé sans le modifier
+## Utiliser l'outil installé
 
-Le binaire installé reste indépendant de ce fork :
+Le fork est installé en editable, avec l'extra SQL :
 
 ```bash
-/home/ubuntu/.local/bin/graphify --version
+uv tool install --editable "/home/ubuntu/graphify-perso[sql]" --force
+graphify --version
 ```
 
-Sortie vérifiée : `graphify 0.9.65`.
+Sortie vérifiée : `graphify 0.9.123`.
 
-Pour l'exécuter sur un projet sans réinstaller ni patcher le binaire :
+Pour revenir au paquet amont sans les patches :
+
+```bash
+uv tool install graphifyy==0.9.123 --force
+```
+
+Pour l'exécuter sur un projet sans réinstaller :
 
 ```bash
 cd /chemin/vers/projet
-/home/ubuntu/.local/bin/graphify . --code-only
+graphify . --code-only
 ```
