@@ -93,3 +93,26 @@ def test_sql_read_does_not_bind_to_python_class(tmp_path):
     py = {n["id"] for n in r["nodes"] if n.get("source_file", "").endswith(".py") and n["label"] == "Orders"}
     assert py
     assert _read_targets(r, "dbo.va").isdisjoint(py)
+
+
+def test_table_is_a_typed_symbol_with_columns(tmp_path):
+    """A table node carries its kind and column shape, not just a bare label."""
+    r = _project(tmp_path, {
+        "schema.sql": (
+            "CREATE TABLE app.orders (\n"
+            "  id INTEGER PRIMARY KEY,\n"
+            "  user_id INTEGER NOT NULL REFERENCES app.users(id),\n"
+            "  total NUMERIC\n"
+            ");\n"
+        ),
+    })
+    table = next(n for n in r["nodes"] if n["label"] == "app.orders")
+    assert table["type"] == "table"
+
+    columns = {c["name"]: c for c in table["metadata"]["columns"]}
+    assert columns["id"]["primary_key"] is True
+    assert columns["id"]["nullable"] is False
+    assert columns["id"]["type"] == "INTEGER"
+    assert columns["user_id"]["nullable"] is False
+    assert columns["user_id"]["references"] == "app.users"
+    assert columns["total"]["nullable"] is True

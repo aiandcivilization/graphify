@@ -608,11 +608,23 @@ def extract_sql(path: Path, content: str | bytes | None = None) -> dict:
                 return _read(c)
         return None
 
-    def _add_node(nid: str, label: str, line: int) -> None:
+    def _add_node(
+        nid: str,
+        label: str,
+        line: int,
+        *,
+        node_type: str | None = None,
+        metadata: dict | None = None,
+    ) -> None:
         if nid not in seen_ids:
             seen_ids.add(nid)
-            nodes.append({"id": nid, "label": label, "file_type": "code",
-                           "source_file": str_path, "source_location": f"L{line}"})
+            node = {"id": nid, "label": label, "file_type": "code",
+                    "source_file": str_path, "source_location": f"L{line}"}
+            if node_type:
+                node["type"] = node_type
+            if metadata:
+                node["metadata"] = metadata
+            nodes.append(node)
             edges.append({"source": file_nid, "target": nid, "relation": "contains",
                            "confidence": "EXTRACTED", "source_file": str_path,
                            "source_location": f"L{line}", "weight": 1.0})
@@ -645,9 +657,64 @@ def extract_sql(path: Path, content: str | bytes | None = None) -> dict:
         if nid not in seen_ids:
             seen_ids.add(nid)
             nodes.append({"id": nid, "label": _clean_ident(name), "file_type": "code",
-                           "source_file": "", "source_location": "",
+                           "source_file": "", "source_location": "", "type": "table",
                            "origin_file": str_path})
         return nid
+
+    def _column_specs(column_definitions) -> list[dict]:
+        """Structured column symbols for a CREATE TABLE node.
+
+        A table is a first-class symbol, and its columns are part of that
+        symbol's identity. They ride in ``metadata`` rather than as separate
+        graph nodes: a schema with hundreds of columns would otherwise bury the
+        table in low-value leaves, while the table itself stays queryable by
+        name, type and column shape.
+        """
+        specs: list[dict] = []
+        for cd in column_definitions.children:
+            if cd.type != "column_definition":
+                continue
+            text = _read(cd).strip()
+            m = re.match(
+                r'\s*("(?:[^"\n]|"")*"|`[^`\n]*`|\[(?:[^\]\n]|\]\])*\]|[\w$]+)\s+(.*)',
+                text,
+                re.DOTALL,
+            )
+            if not m:
+                continue
+            col_name = m.group(1).strip('"`[]')
+            rest = m.group(2)
+            type_text = re.split(
+                r"\b(?:NOT|NULL|PRIMARY|UNIQUE|DEFAULT|REFERENCES|CHECK|"
+                r"CONSTRAINT|GENERATED|COLLATE|IDENTITY)\b",
+                rest,
+                maxsplit=1,
+                flags=re.IGNORECASE,
+            )[0].strip()
+            ref_name: str | None = None
+            found_ref = False
+            for cc in cd.children:
+                if cc.type == "keyword_references":
+                    found_ref = True
+                elif found_ref and cc.type == "object_reference":
+                    ref_name = _read(cc)
+                    break
+            primary_key = bool(
+                re.search(r"\bPRIMARY\s+KEY\b", text, re.IGNORECASE)
+            )
+            spec = {
+                "name": col_name,
+                "type": type_text,
+                "nullable": not (
+                    primary_key
+                    or re.search(r"\bNOT\s+NULL\b", text, re.IGNORECASE)
+                ),
+                "primary_key": primary_key,
+            }
+            if ref_name:
+                spec["references"] = ref_name
+            specs.append(spec)
+        return specs
 
     def walk(node) -> None:
         t = node.type
@@ -657,7 +724,16 @@ def extract_sql(path: Path, content: str | bytes | None = None) -> dict:
             name = _obj_name(node)
             if name:
                 nid = _make_id(stem, name)
-                _add_node(nid, _clean_ident(name), line)
+                columns: list[dict] = []
+                for col in node.children:
+                    if col.type == "column_definitions":
+                        columns = _column_specs(col)
+                        break
+                _add_node(
+                    nid, _clean_ident(name), line,
+                    node_type="table",
+                    metadata={"columns": columns} if columns else None,
+                )
                 table_nids[_norm_ident(name)] = nid
                 # Foreign key REFERENCES
                 for col in node.children:
@@ -712,7 +788,7 @@ def extract_sql(path: Path, content: str | bytes | None = None) -> dict:
             name = _obj_name(node)
             if name:
                 nid = _make_id(stem, name)
-                _add_node(nid, _clean_ident(name), line)
+                _add_node(nid, _clean_ident(name), line, node_type="view")
                 table_nids[_norm_ident(name)] = nid
                 # FROM/JOIN table references inside view body
                 _walk_from_refs(node, nid, line)
@@ -721,7 +797,7 @@ def extract_sql(path: Path, content: str | bytes | None = None) -> dict:
             name = _obj_name(node)
             if name:
                 nid = _make_id(stem, name)
-                _add_node(nid, f"{_clean_ident(name)}()", line)
+                _add_node(nid, f"{_clean_ident(name)}()", line, node_type="function")
                 routine_nids[_norm_ident(name)] = nid
                 structured_routine_lines[nid] = line
                 _walk_from_refs(node, nid, line)
@@ -733,7 +809,7 @@ def extract_sql(path: Path, content: str | bytes | None = None) -> dict:
             name = _obj_name(node)
             if name:
                 nid = _make_id(stem, name)
-                _add_node(nid, f"{_clean_ident(name)}()", line)
+                _add_node(nid, f"{_clean_ident(name)}()", line, node_type="procedure")
                 routine_nids[_norm_ident(name)] = nid
                 structured_routine_lines[nid] = line
                 _walk_from_refs(node, nid, line)
@@ -797,7 +873,7 @@ def extract_sql(path: Path, content: str | bytes | None = None) -> dict:
                     exec_name = _read(c)
             if trig_name:
                 trig_nid = _make_id(stem, trig_name)
-                _add_node(trig_nid, trig_name, line)
+                _add_node(trig_nid, trig_name, line, node_type="trigger")
                 if tbl_name:
                     tbl_nid = table_nids.get(_norm_ident(tbl_name)) or _ref_stub(tbl_name)
                     _add_edge(trig_nid, tbl_nid, "triggers", line)
@@ -832,7 +908,7 @@ def extract_sql(path: Path, content: str | bytes | None = None) -> dict:
                     index_table = _read(c)
             if index_name:
                 index_nid = _make_id(stem, index_name)
-                _add_node(index_nid, index_name, line)
+                _add_node(index_nid, index_name, line, node_type="index")
                 if index_table:
                     index_tbl_nid = (table_nids.get(_norm_ident(index_table))
                                      or _ref_stub(index_table))
@@ -861,7 +937,10 @@ def extract_sql(path: Path, content: str | bytes | None = None) -> dict:
                 obj_name = m.group(2)
                 obj_nid = _make_id(stem, obj_name)
                 label = obj_name if obj_type == "TRIGGER" else f"{obj_name}()"
-                _add_node(obj_nid, label, line)
+                _add_node(
+                    obj_nid, label, line,
+                    node_type="trigger" if obj_type == "TRIGGER" else "routine",
+                )
                 if obj_type == "TRIGGER":
                     fm = re.search(r"\bFOR\s+([\w$]+)", text, re.IGNORECASE)
                     if fm:
@@ -1270,7 +1349,7 @@ def extract_sql(path: Path, content: str | bytes | None = None) -> dict:
             # A routine the tree already produced (a cleanly parsed function)
             # keeps its tree-based reads_from; scanning it too would double them.
             from_tree = fn_nid in seen_ids
-            _add_node(fn_nid, f"{_clean_ident(fn_name)}()", fn_line)
+            _add_node(fn_nid, f"{_clean_ident(fn_name)}()", fn_line, node_type="routine")
             if from_tree and fn_nid not in error_routines:
                 continue
             end = _BODY_END_RX.search(masked_src, m.end())
@@ -1293,7 +1372,11 @@ def extract_sql(path: Path, content: str | bytes | None = None) -> dict:
                 continue
             pkg_name = m.group(2)
             pkg_nid = _make_id(stem, pkg_name)
-            _add_node(pkg_nid, _clean_ident(pkg_name), masked_src.count("\n", 0, m.start()) + 1)
+            _add_node(
+                pkg_nid, _clean_ident(pkg_name),
+                masked_src.count("\n", 0, m.start()) + 1,
+                node_type="package",
+            )
             end = _BODY_END_RX.search(masked_src, m.end())
             limit = end.start() if end else len(masked_src)
             pkg_line = masked_src.count("\n", 0, m.start()) + 1
@@ -1343,7 +1426,7 @@ def extract_sql(path: Path, content: str | bytes | None = None) -> dict:
             if trig_nid in seen_ids:
                 continue
             trig_line = src_text[: m.start()].count("\n") + 1
-            _add_node(trig_nid, trig_name, trig_line)
+            _add_node(trig_nid, trig_name, trig_line, node_type="trigger")
             tbl_name = m.group(2)
             tbl_nid = table_nids.get(_norm_ident(tbl_name)) or _ref_stub(tbl_name)
             _add_edge(trig_nid, tbl_nid, "triggers", trig_line)
@@ -1358,6 +1441,9 @@ def extract_sql(path: Path, content: str | bytes | None = None) -> dict:
             tbl_line = src_text[: m.start()].count("\n") + 1
             # Clean the label (brackets/quotes) for display but key the id off the
             # raw name so it matches the pre-pass registration the FK edges resolved to.
-            _add_node(_make_id(stem, tbl_name), _clean_ident(tbl_name), tbl_line)
+            _add_node(
+                _make_id(stem, tbl_name), _clean_ident(tbl_name), tbl_line,
+                node_type="table",
+            )
 
     return {"nodes": nodes, "edges": edges}

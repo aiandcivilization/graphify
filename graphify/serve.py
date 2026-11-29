@@ -3708,7 +3708,7 @@ def _build_server(graph_path: str):
               if d.get("definition_file") else []),
             *(["  Section: get_section returns this Markdown section's text"]
               if _is_section_node(d) else []),
-            f"  Type: {sanitize_label(str(d.get('file_type', '')))}",
+            f"  Type: {sanitize_label(str(d.get('type') or d.get('file_type', '')))}",
             f"  Community: {sanitize_label(str(d.get('community_name') or d.get('community', '')))}",
             f"  Degree: {G.degree(nid)}",
             *attrs_line,

@@ -85,6 +85,7 @@ from graphify.extractors.erlang import extract_erlang, resolve_erlang_remote_cal
 from graphify.extractors.fortran import _cpp_preprocess, extract_fortran  # noqa: F401
 from graphify.extractors.go import _GO_PREDECLARED_FUNCS, extract_go  # noqa: F401
 from graphify.extractors.json_config import extract_json  # noqa: F401
+from graphify.extractors.lean import extract_lean  # noqa: F401
 from graphify.extractors.yaml_config import extract_yaml  # noqa: F401
 from graphify.extractors.commonlisp import extract_commonlisp  # noqa: F401
 from graphify.extractors.markdown import extract_markdown, _MD_LINK_INDEX_CACHE  # noqa: F401
@@ -5079,6 +5080,7 @@ _LANG_FAMILY_BY_EXT: dict[str, str] = {
     ".zig": "zig",
     ".ex": "elixir", ".exs": "elixir",
     ".jl": "julia",
+    ".lean": "lean",
     ".dart": "dart",
     ".sql": "sql",
     ".sh": "shell", ".bash": "shell",
@@ -12043,6 +12045,7 @@ _DISPATCH: dict[str, Any] = {
     ".m": extract_objc,
     ".mm": extract_objc,
     ".jl": extract_julia,
+    ".lean": extract_lean,
     ".f": extract_fortran,
     ".F": extract_fortran,
     ".f90": extract_fortran,

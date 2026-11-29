@@ -2963,7 +2963,7 @@ def dispatch_command(cmd: str) -> None:
         print(
             f"  Source:    {d.get('source_file', '')} {d.get('source_location', '')}".rstrip()
         )
-        print(f"  Type:      {d.get('file_type', '')}")
+        print(f"  Type:      {d.get('type') or d.get('file_type', '')}")
         if d.get("warning"):
             print(f"  warning: {d['warning']}")
         print(f"  Community: {d.get('community_name') or d.get('community', '')}")
